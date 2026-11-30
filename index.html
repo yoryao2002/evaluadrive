@@ -27,7 +27,7 @@ table{width:100%;border-collapse:collapse;font-size:14px}td,th{border:1px solid 
 </style></head><body>
 <button id="lock" title="Panel docente">🔒</button>
 <div class="card"><h1>Evaluaciones Profesor JD</h1><p>Selecciona tu sección, tu actividad y tu nombre. Todo viene del Excel. Sin escribir nombres.</p>
-<div id="estadoConexion" class="aviso">Conectando con tu Excel…</div>
+<div id="estadoConexion" class="aviso">Conectando con tu Excel… La primera vez puede tardar hasta 30 segundos, no recargues.</div><p><button class="sec" id="btnProbar" type="button">Probar conexion en otra pestana</button> <small>Si al abrirla ves un texto con ok:true, el Code esta bien. Si ves inicio de sesion de Google, la publicacion quedo como Solo yo.</small></p>
 <div id="zonaAcceso">
 <label>Sección activa</label><select id="selSeccion"><option value="">Cargando secciones…</option></select>
 <label>Actividad activa</label><select id="selActividad"><option value="">Cargando actividades…</option></select>
@@ -61,7 +61,7 @@ table{width:100%;border-collapse:collapse;font-size:14px}td,th{border:1px solid 
 <button class="sec" id="btnCerrarModal" style="width:100%">Cancelar</button></div></div>
 <div class="toast oculto" id="toast"></div>
 <script>
-var SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyqaEDLIlUaNptPACseIGqH9Sz7l1HsXE2sQwuG4ltLhzz2qPSCrTqz7_Fmq08R1JBAnA/exec";
+var SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyG8sjDUtan-RLf0hyJyLVPtsYld8M5euEW9L5RYy33a6vdA-mgPRNpYYDX9mqxSFaFGg/exec";
 var EXCEL_ID = "1DhI-PBFfRx-a6YNR5tfXwipmfZmuzL463dqEdSBcz3g"; // Excel en Drive - solo referencia, el index habla con Apps Script, no directo con el Excel
 var CLAVE = "7863";
 var estado = {secciones:[], alumnos:[], actividades:[], criterios:[], evaluaciones:{}, autoevaluaciones:{}, estados:{}};
@@ -69,24 +69,25 @@ var alumnoActual = null, actividadActual = "", seccionActual = "", companeroActu
 function el(id){ return document.getElementById(id); }
 function toast(msg){ var t=el("toast"); t.textContent=msg; t.classList.remove("oculto"); setTimeout(function(){ t.classList.add("oculto"); }, 3500); }
 function norm(s){ return String(s||"").toLowerCase().trim(); }
-function rpc(fn, args){ args = args || [];
+function rpcOnce(fn, args, intento){ args = args || []; intento = intento || 1;
   return new Promise(function(ok, fail){
-    var cb = "cb" + Date.now() + Math.floor(Math.random()*99999);
+    var cb = "cb" + Date.now() + "_" + intento + "_" + Math.floor(Math.random()*99999);
     var s = document.createElement("script"); var hecho = false;
     window[cb] = function(d){ if(hecho) return; hecho=true; limpiar(); if(d && d.ok===false) fail(new Error(d.error||"Error")); else ok(d); };
     function limpiar(){ try{ delete window[cb]; }catch(e){} if(s.parentNode) s.parentNode.removeChild(s); }
-    s.onerror = function(){ if(hecho) return; hecho=true; limpiar(); fail(new Error("Sin conexion")); };
-    setTimeout(function(){ if(!hecho){ hecho=true; limpiar(); fail(new Error("Tiempo agotado")); } }, 15000);
+    s.onerror = function(){ if(hecho) return; hecho=true; limpiar(); if(intento < 3){ setTimeout(function(){ rpcOnce(fn, args, intento+1).then(ok).catch(fail); }, 2000); } else fail(new Error("Sin conexion")); };
+    setTimeout(function(){ if(!hecho){ hecho=true; limpiar(); if(intento < 3){ rpcOnce(fn, args, intento+1).then(ok).catch(fail); } else fail(new Error("Tiempo agotado")); } }, 45000);
     s.src = SCRIPT_URL + "?fn=" + encodeURIComponent(fn) + "&args=" + encodeURIComponent(JSON.stringify(args)) + "&callback=" + cb;
     document.head.appendChild(s);
   });
 }
+function rpc(fn, args){ return rpcOnce(fn, args, 1); }
 
 function seccionesActivas(){ return estado.secciones.filter(function(s){ return s.activa; }); }
 function actividadesDeSeccion(sec){ return estado.actividades.filter(function(a){ return a.activa && (a.seccion==="TODAS" || a.seccion===sec); }); }
 function criteriosDe(act){ return estado.criterios.filter(function(c){ return c.actividad===act; }); }
 function alumnosDe(sec){ return estado.alumnos.filter(function(a){ return a.seccion===sec; }); }
-function cargar(){ return rpc("getEstado",[]).then(function(d){ estado=d; pintarAcceso(); el("estadoConexion").textContent="Conectado al Excel: "+d.secciones.length+" secciones, "+d.alumnos.length+" alumnos, "+d.actividades.length+" actividades."; el("estadoConexion").className="aviso ok"; if(alumnoActual) pintarAlumno(); if(esDocente) pintarDocente(); }).catch(function(e){ el("estadoConexion").textContent="Sin conexion: "+e.message+" - Revisa que el Code.gs este publicado como Cualquier usuario y con Nueva version."; }); }
+function cargar(){ return rpc("getEstado",[]).then(function(d){ estado=d; pintarAcceso(); el("estadoConexion").textContent="Conectado al Excel: "+d.secciones.length+" secciones, "+d.alumnos.length+" alumnos, "+d.actividades.length+" actividades."; el("estadoConexion").className="aviso ok"; if(alumnoActual) pintarAlumno(); if(esDocente) pintarDocente(); }).catch(function(e){ el("estadoConexion").textContent="Sin conexion despues de 3 intentos: "+e.message+" - Pulsa Probar conexion: si ves inicio de sesion de Google, vuelve a Implementar con Acceso Cualquier usuario y Nueva version."; }); }
 function pintarAcceso(){ var sec=seccionesActivas(); var sel=el("selSeccion"); var actual=sel.value; sel.innerHTML="<option value=''>Selecciona tu seccion</option>"+sec.map(function(s){ return "<option value='"+s.nombre+"'>"+s.nombre+"</option>"; }).join(""); if(actual) sel.value=actual; pintarActividades(); pintarAlumnos(); }
 function pintarActividades(){ var sec=el("selSeccion").value; var sel=el("selActividad"); var lista=sec?actividadesDeSeccion(sec):[]; sel.innerHTML="<option value=''>Selecciona actividad</option>"+lista.map(function(a){ return "<option value='"+a.nombre+"'>"+a.nombre+"</option>"; }).join(""); }
 function pintarAlumnos(){ var sec=el("selSeccion").value; var sel=el("selAlumno"); var lista=sec?alumnosDe(sec):[]; sel.innerHTML="<option value=''>"+(lista.length?"Selecciona tu nombre":"Sin alumnos en esta seccion")+"</option>"+lista.map(function(a){ return "<option value='"+a.nombre+"'>"+a.nombre+"</option>"; }).join(""); }
@@ -117,6 +118,7 @@ document.querySelectorAll("[data-evaluar-docente]").forEach(function(b){ b.oncli
 el("selSeccion").onchange=function(){ pintarActividades(); pintarAlumnos(); };
 el("btnEntrar").onclick=function(){ var sec=el("selSeccion").value; var act=el("selActividad").value; var nom=el("selAlumno").value; if(!sec||!act||!nom){ toast("Selecciona seccion, actividad y tu nombre."); return; } seccionActual=sec; actividadActual=act; alumnoActual=nom; pintarAlumno(); };
 el("btnSalir").onclick=function(){ alumnoActual=null; companeroActual=""; el("panelAlumno").classList.add("oculto"); el("zonaAcceso").classList.remove("oculto"); };
+el("btnProbar").onclick=function(){ window.open(SCRIPT_URL + "?fn=getEstado&args=" + encodeURIComponent("[]") + "&callback=ver", "_blank"); };
 el("btnGuardarEval").onclick=guardarEval;
 el("btnGuardarAuto").onclick=guardarAuto;
 el("lock").onclick=function(){ el("modalClave").classList.remove("oculto"); el("inputClave").focus(); };
